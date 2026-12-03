@@ -1,0 +1,123 @@
+pipeline {
+    agent any
+
+    environment {
+        REGISTRY = '10.110.113.218:5001'
+        IMAGE_NAME = 'devops-project/employee-management-system'
+        K8S_DEPLOYMENT = 'employee-app'
+        K8S_CONTAINER = 'employee-app'
+        K8S_NAMESPACE = 'employee-management'
+    }
+
+    stages {
+
+        stage('Checkout') {
+            steps {
+                echo 'Pulling source code from Gitea'
+                checkout scm
+            }
+        }
+
+        stage('Build') {
+            steps {
+                echo 'Building Java application'
+                sh 'mvn clean package -DskipTests'
+            }
+        }
+
+        stage('Test') {
+            steps {
+                echo 'Running tests'
+                sh 'mvn test'
+            }
+        }
+
+        stage('Docker Build') {
+            steps {
+                script {
+                    sh """
+                        docker build \
+                          -t ${REGISTRY}/${IMAGE_NAME}:${BUILD_NUMBER} \
+                          -t ${REGISTRY}/${IMAGE_NAME}:latest .
+                    """
+                }
+            }
+        }
+
+        stage('Docker Push') {
+            steps {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'docker-registry-creds',
+                        usernameVariable: 'DOCKER_USER',
+                        passwordVariable: 'DOCKER_PASS'
+                    )
+                ]) {
+                    sh '''
+                        echo "$DOCKER_PASS" | docker login \
+                          -u "$DOCKER_USER" \
+                          --password-stdin "$REGISTRY"
+
+                        docker push "$REGISTRY/$IMAGE_NAME:$BUILD_NUMBER"
+                        docker push "$REGISTRY/$IMAGE_NAME:latest"
+
+                        docker logout "$REGISTRY"
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy to Kubernetes') {
+            steps {
+                script {
+                    sh """
+                        echo "Deploying image version: ${BUILD_NUMBER}"
+
+                        kubectl set image \
+                          deployment/${K8S_DEPLOYMENT} \
+                          ${K8S_CONTAINER}=${REGISTRY}/${IMAGE_NAME}:${BUILD_NUMBER} \
+                          -n ${K8S_NAMESPACE}
+
+                        kubectl rollout status \
+                          deployment/${K8S_DEPLOYMENT} \
+                          -n ${K8S_NAMESPACE} \
+                          --timeout=180s
+                    """
+                }
+            }
+        }
+
+        stage('Verify Deployment') {
+            steps {
+                sh """
+                    echo "Checking Kubernetes pods..."
+
+                    kubectl get pods -n ${K8S_NAMESPACE}
+
+                    echo "Checking deployment..."
+
+                    kubectl describe deployment \
+                      ${K8S_DEPLOYMENT} \
+                      -n ${K8S_NAMESPACE}
+
+                    echo "Checking running image..."
+
+                    kubectl get pods \
+                      -n ${K8S_NAMESPACE} \
+                      -l app=${K8S_DEPLOYMENT} \
+                      -o wide
+                """
+            }
+        }
+    }
+
+    post {
+        success {
+            echo 'Application successfully deployed to Kubernetes! yaahooo'
+        }
+
+        failure {
+            echo 'Pipeline failed. Please check Jenkins logs.'
+        }
+    }
+}
