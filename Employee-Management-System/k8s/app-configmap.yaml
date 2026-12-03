@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: employee-app-config
+  namespace: employee-management
+
+data:
+  SERVER_PORT: "8081"
+
+  SPRING_DATASOURCE_URL: "jdbc:mysql://mysql-service:3306/mydb"
+
+  SPRING_JPA_HIBERNATE_DDL_AUTO: "update"
